@@ -169,8 +169,8 @@ def test_run_command(job):
                            '--hint=multithread '
                            '--gres=gpu:4 '
                            '--fake '
-                           '--nodes=$HQ_NUM_NODES '
-                           '--nodefile=$HQ_NODE_FILE '
+                           '${HQ_NUM_NODES:+--nodes=$HQ_NUM_NODES} '
+                           '${HQ_NODE_FILE:+--nodefile=$HQ_NODE_FILE} '
                            '--overlap '
                            '--foo')
     elif launcher_name == 'ssh':
@@ -228,8 +228,8 @@ def test_run_command_minimal(minimal_job, use_modifiers):
         assert command == (f'{prefix}srun '
                            '--job-name=fake_job '
                            '--ntasks=1 '
-                           '--nodes=$HQ_NUM_NODES '
-                           '--nodefile=$HQ_NODE_FILE '
+                           '${HQ_NUM_NODES:+--nodes=$HQ_NUM_NODES} '
+                           '${HQ_NODE_FILE:+--nodefile=$HQ_NODE_FILE} '
                            '--overlap '
                            '--foo')
     elif launcher_name == 'ssh':

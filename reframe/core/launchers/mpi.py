@@ -207,8 +207,12 @@ class HyperQueueSrunLauncher(SrunAllocationLauncher):
         )
 
     def command(self, job):
-        ret = super().command(job) + ['--nodes=$HQ_NUM_NODES',
-                                      '--nodefile=$HQ_NODE_FILE']
+        # The `${VAR:+...}` forms expand to nothing outside HyperQueue, so the
+        # job script can still be run by hand inside an allocation.
+        ret = super().command(job) + [
+            '${HQ_NUM_NODES:+--nodes=$HQ_NUM_NODES}',
+            '${HQ_NODE_FILE:+--nodefile=$HQ_NODE_FILE}'
+        ]
         if self.use_overlap:
             # `srun` rejects `--exclusive` together with `--overlap`
             ret = [opt for opt in ret if opt != '--exclusive']
