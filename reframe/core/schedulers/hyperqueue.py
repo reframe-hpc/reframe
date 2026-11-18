@@ -11,7 +11,6 @@
 #
 
 import atexit
-import contextlib
 import enum
 import functools
 import itertools
@@ -19,6 +18,7 @@ import json
 import math
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
@@ -29,8 +29,10 @@ import semver
 import reframe.utility.osext as osext
 from reframe.core.backends import register_scheduler
 from reframe.core.exceptions import (JobError, JobSchedulerError,
-                                     SpawnedProcessError)
+                                     SpawnedProcessError,
+                                     SpawnedProcessTimeout)
 from reframe.core.launchers.mpi import slurm_version
+from reframe.core.logging import getlogger
 from reframe.core.schedulers import Job, JobScheduler
 
 if shutil.which("hq"):
@@ -109,6 +111,9 @@ class _HQServer:
     def __init__(self, server_dir):
         self.server_dir = server_dir
 
+        # The `hq server start` process; set by `start()`
+        self._proc = None
+
     @classmethod
     def start(cls, spec):
         """Start a server with the allocation queue of `spec`
@@ -131,7 +136,7 @@ class _HQServer:
             (server.server_dir / "server.out").open("w") as stdout,
             (server.server_dir / "server.err").open("w") as stderr,
         ):
-            osext.run_command_async(
+            server._proc = osext.run_command_async(
                 start_cmd,
                 stdout=stdout,
                 stderr=stderr,
@@ -151,8 +156,7 @@ class _HQServer:
             osext.run_command(wait_cmd, check=True)
         except SpawnedProcessError as err:
             log = server._log()
-            with contextlib.suppress(SpawnedProcessError):
-                server.stop()
+            server.stop()
 
             raise JobSchedulerError(
                 f"failed to start the HyperQueue server:\n{log}"
@@ -167,8 +171,7 @@ class _HQServer:
         try:
             osext.run_command(alloc_add_cmd, check=True)
         except SpawnedProcessError as err:
-            with contextlib.suppress(SpawnedProcessError):
-                server.stop()
+            server.stop()
 
             raise JobSchedulerError(
                 f"failed to create the HyperQueue allocation queue:\n{err}"
@@ -177,7 +180,36 @@ class _HQServer:
         return server
 
     def stop(self):
-        """Stop the server, ignoring errors, and remove its directory"""
+        """Stop the server and remove its directory, unless it failed
+
+        The directory holds the logs of the server and of its allocations,
+        so it is kept, with a warning, if the server exited before it was
+        stopped or did not stop cleanly. Never raises.
+        """
+
+        failure = self.exit_reason()
+        if failure is None:
+            failure = self._stop()
+
+        if failure is None:
+            osext.rmtree(self.server_dir, ignore_errors=True)
+        else:
+            getlogger().warning(
+                f"HyperQueue server {failure}; "
+                f"keeping its logs in {self.server_dir}"
+            )
+
+    def exit_reason(self):
+        """Why the server process has exited, or `None` if it is running"""
+
+        returncode = self._proc.poll()
+        if returncode is None:
+            return None
+
+        return _describe_exit(returncode)
+
+    def _stop(self):
+        """Stop the running server; return why it failed, or `None`"""
 
         stop_cmd = [
             "hq",
@@ -186,12 +218,32 @@ class _HQServer:
             "server",
             "stop",
         ]
-        osext.run_command(stop_cmd, timeout=_SERVER_STOP_TIMEOUT_S)
+        try:
+            completed = osext.run_command(stop_cmd,
+                                          timeout=_SERVER_STOP_TIMEOUT_S)
+        except SpawnedProcessTimeout:
+            failure = (f"did not answer `hq server stop` within "
+                       f"{_SERVER_STOP_TIMEOUT_S}s")
+        else:
+            if completed.returncode == 0:
+                failure = None
+            else:
+                failure = (f"failed `hq server stop`: "
+                           f"{completed.stderr.strip()}")
 
-        # TODO: keep the directory if the server failed to start or died,
-        # since its logs are the only evidence; this needs a reliable way to
-        # tell a clean shutdown from a failure
-        osext.rmtree(self.server_dir, ignore_errors=True)
+        try:
+            returncode = self._proc.wait(timeout=_SERVER_STOP_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            self._proc.kill()
+            self._proc.wait()
+            return failure or (f"did not exit within "
+                               f"{_SERVER_STOP_TIMEOUT_S}s of "
+                               f"`hq server stop` and was killed")
+
+        if returncode != 0:
+            return failure or f"{_describe_exit(returncode)} when stopped"
+
+        return failure
 
     def _log(self):
         return (self.server_dir / "server.err").read_text()
@@ -221,10 +273,16 @@ class _ServerRegistry:
 
     def _stop_all(self):
         for server in self._servers.values():
-            try:
-                server.stop()
-            except Exception:
-                pass
+            server.stop()
+
+
+def _describe_exit(returncode):
+    """A `Popen.returncode` of the server process, in words"""
+
+    if returncode < 0:
+        return f"was killed by signal {-returncode}"
+
+    return f"exited with code {returncode}"
 
 
 _servers = _ServerRegistry()
@@ -234,8 +292,8 @@ class _HyperQueueJob(Job):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        # Directory of the server this job was submitted to; set by `submit()`
-        self._hq_server_dir = None
+        # Server this job was submitted to; set by `submit()`
+        self._hq_server = None
 
 
 @functools.cache
@@ -319,7 +377,7 @@ class HyperQueueJobScheduler(JobScheduler):
         submit_cmd.append(str(workdir / job.script_filename))
         completed = osext.run_command(submit_cmd, check=True)
 
-        job._hq_server_dir = server.server_dir
+        job._hq_server = server
         job._jobid = str(json.loads(completed.stdout)["id"])
         job._submit_time = time.time()
 
@@ -335,7 +393,7 @@ class HyperQueueJobScheduler(JobScheduler):
         cancel_cmd = [
             "hq",
             "--server-dir",
-            str(job._hq_server_dir),
+            str(job._hq_server.server_dir),
             "job",
             "cancel",
             job.jobid,
@@ -370,22 +428,34 @@ class HyperQueueJobScheduler(JobScheduler):
         jobs = [job for job in jobs if job is not None]
 
         # One query per server for all of its jobs
-        jobs_by_server_dir = {}
+        jobs_by_server = {}
         for job in jobs:
-            jobs_by_server_dir.setdefault(job._hq_server_dir, []).append(job)
+            jobs_by_server.setdefault(job._hq_server, []).append(job)
 
-        for server_dir, server_jobs in jobs_by_server_dir.items():
+        for server, server_jobs in jobs_by_server.items():
             info_cmd = [
                 "hq",
                 "--server-dir",
-                str(server_dir),
+                str(server.server_dir),
                 "--output-mode",
                 "json",
                 "job",
                 "info",
                 ",".join(job.jobid for job in server_jobs),
             ]
-            completed = osext.run_command(info_cmd, check=True)
+            try:
+                completed = osext.run_command(info_cmd, check=True)
+            except SpawnedProcessError as err:
+                failure = server.exit_reason()
+                if failure is None:
+                    raise
+
+                # Name the cause rather than the unreachable server; its
+                # logs are kept by `stop()` at exit
+                raise JobSchedulerError(
+                    f"HyperQueue server {server.server_dir} {failure}"
+                ) from err
+
             infos = {
                 str(info["info"]["id"]): info
                 for info in json.loads(completed.stdout)
