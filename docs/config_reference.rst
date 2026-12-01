@@ -305,6 +305,9 @@ System Partition Configuration
    Supported schedulers are the following:
 
    - ``flux``: Jobs will be launched using the `Flux Framework <https://flux-framework.org/>`_ scheduler.
+   - ``hyperqueue``: Jobs will be launched as `HyperQueue <https://it4innovations.github.io/hyperqueue/>`__ jobs.
+     HyperQueue requests Slurm allocations for its workers itself, using the partition's :attr:`~config.systems.partitions.access` options and the ``hq_alloc_*`` scheduler options, and runs each job on whole nodes of an allocation.
+     Use it with the ``hqsrun`` launcher.
    - ``local``: Jobs will be launched locally without using any job scheduler.
    - ``lsf``: Jobs will be launched using the `LSF <https://www.ibm.com/docs/en/spectrum-lsf/10.1.0?topic=lsf-session-scheduler>`__ scheduler.
    - ``oar``: Jobs will be launched using the `OAR <https://oar.imag.fr/>`__ scheduler.
@@ -602,6 +605,97 @@ System Partition Configuration
    This option is relevant for the Slurm backends only.
 
 
+.. py:attribute:: systems.partitions.sched_options.hq_alloc_manager
+
+   :required: No
+   :default: ``"slurm"``
+
+   The workload manager that HyperQueue requests allocations from for its workers.
+   Currently, only ``"slurm"`` is supported.
+
+   This option is relevant for the ``hyperqueue`` backend only.
+
+   .. versionadded:: 5.0
+
+   .. seealso:: `HyperQueue: Allocation queue <https://it4innovations.github.io/hyperqueue/stable/deployment/allocation/#allocation-queue>`__
+
+
+.. py:attribute:: systems.partitions.sched_options.hq_alloc_time_limit
+
+   :required: No
+   :default: ``3600``
+
+   The time limit of each allocation that HyperQueue requests for its workers, in seconds.
+
+   It should be longer than the :attr:`~reframe.core.pipeline.RegressionTest.time_limit` of the tests, since a test can only run inside a single allocation.
+
+   This option is relevant for the ``hyperqueue`` backend only.
+
+   .. versionadded:: 5.0
+
+   .. seealso:: `HyperQueue: Time limit <https://it4innovations.github.io/hyperqueue/stable/deployment/allocation/#time-limit>`__
+
+
+.. py:attribute:: systems.partitions.sched_options.hq_alloc_backlog
+
+   :required: No
+   :default: ``1``
+
+   The maximum number of allocations that HyperQueue keeps queued, i.e., waiting to start, in the workload manager.
+   It must be a positive integer.
+
+   This option is relevant for the ``hyperqueue`` backend only.
+
+   .. versionadded:: 5.0
+
+   .. seealso:: `HyperQueue: Backlog <https://it4innovations.github.io/hyperqueue/stable/deployment/allocation/#backlog>`__
+
+
+.. py:attribute:: systems.partitions.sched_options.hq_alloc_max_worker_count
+
+   :required: No
+   :default: ``null``
+
+   The maximum number of HyperQueue workers that can be queued or running at the same time across all allocations of an allocation queue.
+   If ``null``, the number of workers is limited only by the workload manager.
+
+   This option is relevant for the ``hyperqueue`` backend only.
+
+   .. versionadded:: 5.0
+
+   .. seealso:: `HyperQueue: Maximum worker count <https://it4innovations.github.io/hyperqueue/stable/deployment/allocation/#maximum-worker-count>`__
+
+
+.. py:attribute:: systems.partitions.sched_options.hq_alloc_idle_timeout
+
+   :required: No
+   :default: ``30``
+
+   The time in seconds after which an idle HyperQueue worker stops, releasing its allocation once all its workers have stopped.
+
+   This option is relevant for the ``hyperqueue`` backend only.
+
+   .. versionadded:: 5.0
+
+   .. seealso:: `HyperQueue: Idle timeout <https://it4innovations.github.io/hyperqueue/stable/deployment/allocation/#idle-timeout>`__
+
+
+.. py:attribute:: systems.partitions.sched_options.hq_alloc_worker_launch_cmd
+
+   :required: No
+   :default: ``null``
+
+   The command that starts the HyperQueue workers on the nodes of an allocation.
+
+   If ``null``, ReFrame chooses the command based on the Slurm version:
+   ``srun --external-launcher --ntasks-per-node=1`` for Slurm 23.11 or later, and ``srun --overlap --ntasks-per-node=1 --cpu-bind=none --mem-bind=none`` otherwise.
+   Set this option if neither command works on your system.
+
+   This option is relevant for the ``hyperqueue`` backend only.
+
+   .. versionadded:: 5.0
+
+
 .. py:attribute:: systems.partitions.launcher
 
    :required: Yes
@@ -611,6 +705,18 @@ System Partition Configuration
 
    - ``alps``: Parallel programs will be launched using the `Cray ALPS <https://pubs.cray.com/content/S-2393/CLE%205.2.UP03/cle-xc-system-administration-guide-s-2393-5203-xc/the-aprun-client>`__ ``aprun`` command.
    - ``clush``: Parallel programs will be launched using the `ClusterShell <http://clustershell.readthedocs.org/>`__ ``clush`` command. This launcher uses the partition's :attr:`~config.systems.partitions.access` property in order to determine the options to be passed to ``clush``.
+   - ``hqsrun``: Parallel programs will be launched using `Slurm <https://slurm.schedmd.com/srun.html>`__'s ``srun`` command on the nodes that HyperQueue assigned to the job, with the same options as ``srunalloc``.
+     This launcher is meant for the ``hyperqueue`` scheduler.
+
+     .. note::
+        Jobs of the ``hyperqueue`` scheduler run inside the Slurm job step that started the HyperQueue worker, so they inherit its Slurm environment variables.
+        In particular, ``SLURM_CPU_BIND`` and ``SLURM_MEM_BIND`` are set to ``none``, so ``srun`` does not bind CPUs or memory unless asked to, regardless of the site's default binding.
+        Tests that rely on a specific binding should pass ``--cpu-bind`` and ``--mem-bind`` explicitly, instead of relying on the site defaults.
+
+     .. note::
+        With Slurm 20.11 up to, but not including, 22.05, or if the Slurm version cannot be determined, ``--overlap`` is also passed, so that the job can share the CPUs of the Slurm job step that runs the HyperQueue worker.
+        In this case, ``--exclusive`` is not passed, since ``srun`` does not accept it together with ``--overlap``, and concurrent ``srun`` steps of a job may run on the same CPUs.
+
    - ``ibrun``: Parallel programs will be launched using the ``ibrun`` command.
      This is a custom parallel program launcher used at `TACC <https://portal.tacc.utexas.edu/user-guides/stampede2>`__.
    - ``local``: No parallel program launcher will be used.

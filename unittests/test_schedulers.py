@@ -19,6 +19,7 @@ from reframe.core.exceptions import (
     ConfigError, JobError, JobNotStartedError, JobSchedulerError, SkipTestError
 )
 from reframe.core.schedulers import Job
+from reframe.core.schedulers.hyperqueue import _servers as _hq_servers
 from reframe.core.schedulers.slurm import _SlurmNode
 from reframe.utility import nodelist_expand
 
@@ -28,7 +29,7 @@ def launcher():
     return getlauncher('local')
 
 
-@pytest.fixture(params=['flux', 'local', 'lsf', 'oar', 'pbs',
+@pytest.fixture(params=['flux', 'hyperqueue', 'local', 'lsf', 'oar', 'pbs',
                         'sge', 'slurm', 'ssh', 'squeue', 'torque'])
 def scheduler(request):
     try:
@@ -399,6 +400,14 @@ def _expected_ssh_directives_no_tasks(job):
     return set()
 
 
+def _expected_hyperqueue_directives(job):
+    return set()
+
+
+_expected_hyperqueue_directives_minimal = _expected_hyperqueue_directives
+_expected_hyperqueue_directives_no_tasks = _expected_hyperqueue_directives
+
+
 def test_prepare(fake_job):
     sched_name = fake_job.scheduler.registered_name
     if sched_name == 'pbs':
@@ -689,7 +698,8 @@ def test_sched_access_in_submit(make_job):
     job.options = ['--constraint=c2', '--xyz']
     job.scheduler._sched_access_in_submit = True
 
-    if job.scheduler.registered_name in ('flux', 'local', 'ssh'):
+    if job.scheduler.registered_name in ('flux', 'hyperqueue', 'local',
+                                         'ssh'):
         pytest.skip('not relevant for this scheduler backend')
 
     prepare_job(job)
@@ -740,11 +750,23 @@ def test_guess_num_tasks(minimal_job, scheduler):
 
 @pytest.fixture
 def drain_nodes(scheduler):
-    if scheduler.registered_name in {'squeue', 'slurm', 'pbs', 'torque'}:
+    if scheduler.registered_name in {'squeue', 'slurm', 'pbs', 'torque',
+                                     'hyperqueue'}:
         osext.run_command(
             'sudo scontrol update nodename=nid[00-02] state=drain reason="unit tests"',  # noqa: E501
             check=True
         )
+        if scheduler.registered_name == 'hyperqueue':
+            # Draining keeps HyperQueue from getting new allocations, but a
+            # worker left running by an earlier test would still take the
+            # job, so stop those too
+            for server in _hq_servers._servers.values():
+                osext.run_command(
+                    ['hq', '--server-dir', str(server.server_dir),
+                     'worker', 'stop', 'all'],
+                    check=True
+                )
+
         yield
         osext.run_command(
             'sudo scontrol update nodename=nid[00-02] state=resume', check=True
