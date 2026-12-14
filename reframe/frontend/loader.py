@@ -28,43 +28,57 @@ class no_op:
 
 
 class RegressionCheckValidator(ast.NodeVisitor):
+    '''Check if a source file reads `simple_test` from ReFrame.'''
+
     def __init__(self):
+        # Names bound to `simple_test` and to ReFrame modules, respectively
         self._simple_test_names = set()
+        self._module_names = set()
         self._registers_tests = False
 
     @property
     def valid(self):
         return self._registers_tests
 
+    @staticmethod
+    def _is_reframe_module(name):
+        return name == 'reframe' or name.startswith('reframe.')
+
+    def visit_Import(self, node):
+        for m in node.names:
+            if self._is_reframe_module(m.name):
+                # `import reframe.x` binds `reframe`
+                self._module_names.add(m.asname or m.name.split('.')[0])
+
     def visit_ImportFrom(self, node):
-        module = node.module or ''
-        if module == 'reframe' or module.startswith('reframe.'):
-            for m in node.names:
-                if m.name in ('simple_test', '*'):
-                    self._simple_test_names.add(m.asname or 'simple_test')
+        # Relative imports (`node.level > 0`) never refer to ReFrame
+        if node.level or not self._is_reframe_module(node.module):
+            return
 
-    def _is_simple_test(self, node):
-        if isinstance(node, ast.Attribute):
-            return node.attr == 'simple_test'
-        elif isinstance(node, ast.Name):
-            return node.id in self._simple_test_names
-        else:
-            return False
+        for m in node.names:
+            if m.name in ('simple_test', '*'):
+                self._simple_test_names.add(m.asname or 'simple_test')
+            else:
+                # Handle `simple_test` read through an imported submodule,
+                # e.g., `from reframe.core import decorators`
+                self._module_names.add(m.asname or m.name)
 
-    def visit_ClassDef(self, node):
-        if any(self._is_simple_test(d) for d in node.decorator_list):
-            self._registers_tests = True
+    def visit_Attribute(self, node):
+        if node.attr == 'simple_test' and isinstance(node.ctx, ast.Load):
+            # Find the root of a dotted name, e.g., `reframe.core.decorators`
+            root = node.value
+            while isinstance(root, ast.Attribute):
+                root = root.value
 
-        # Custom visitors stop the traversal; resume it to find nested tests
+            if isinstance(root, ast.Name) and root.id in self._module_names:
+                self._registers_tests = True
+
         self.generic_visit(node)
 
-    def visit_Call(self, node):
-        # Tests may also be registered by calling `simple_test()` directly
-        if self._is_simple_test(node.func):
+    def visit_Name(self, node):
+        if (node.id in self._simple_test_names and
+            isinstance(node.ctx, ast.Load)):
             self._registers_tests = True
-
-        # Resume the traversal to find nested calls, e.g. `foo(simple_test(t))`
-        self.generic_visit(node)
 
 
 class RegressionCheckLoader:
@@ -199,9 +213,16 @@ class RegressionCheckLoader:
         getlogger().debug(f'  > Loaded {len(final_tests)} test(s)')
         return final_tests
 
-    def load_from_file(self, filename, force=False):
+    def load_from_file(self, filename, force=False, *, warn_invalid=False):
         filename = os.path.abspath(filename)
         if not self._validate_source(filename):
+            if warn_invalid:
+                getlogger().warning(
+                    f"skipping file {osext.relpath_subdir(filename)!r}: "
+                    f"not a test file; test files must use the "
+                    f"'simple_test' name"
+                )
+
             return []
 
         try:
@@ -256,6 +277,9 @@ class RegressionCheckLoader:
             if os.path.isdir(d):
                 checks += self.load_from_dir(d, self._recurse, force)
             else:
-                checks += self.load_from_file(d, force)
+                # Files passed explicitly are expected to be test files
+                checks += self.load_from_file(
+                    d, force, warn_invalid=not self._recurse
+                )
 
         return checks
