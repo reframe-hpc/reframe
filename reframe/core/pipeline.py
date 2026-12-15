@@ -1451,6 +1451,14 @@ class RegressionTest(RegressionTestPlugin, jsonext.JSONSerializable):
     #: explicitly set, it defaults to the test's :attr:`prefix` directory
     #: (i.e., the directory containing the test file).
     #:
+    #: Reference files are loaded lazily, upon the first access of the
+    #: :attr:`reference` variable, which normally happens in the performance
+    #: stage, and each file is parsed only once. As a result, a missing or
+    #: invalid reference file is not reported when the test is loaded, but
+    #: it makes the test fail in the performance stage. Reference files can be
+    #: validated without running the tests using the :option:`--dry-run`
+    #: option.
+    #:
     #: A reference file can contain references for multiple tests as in the
     #: following example:
     #:
@@ -1525,6 +1533,9 @@ class RegressionTest(RegressionTestPlugin, jsonext.JSONSerializable):
     #:     .. versionchanged:: 4.11
     #:        Unknown ``$``-prefixed top-level keys are now ignored instead of
     #:        raising a validation error.
+    #:
+    #:     .. versionchanged:: 4.11.1
+    #:        External references are loaded lazily.
     reference = variable(_ReferenceDict, field=_ReferenceDictField, value={},
                          allow_implicit=True, loggable=False)
 
