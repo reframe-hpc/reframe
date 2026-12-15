@@ -287,6 +287,29 @@ ReFrame will search for tests in its *check search path* and will load them.
 When ReFrame loads a test, it actually *instantiates* it, meaning that it will call its :func:`__init__` method unconditionally whether this test is meant to run on the selected system or not.
 This is something that test developers should bear in mind.
 
+ReFrame loads only Python files that it considers *test files*.
+A test file is one that reads the :func:`@simple_test <reframe.core.decorators.simple_test>` decorator, either through a ReFrame module, e.g., ``rfm.simple_test``, or as a name imported from one, e.g., ``from reframe import simple_test``.
+Decorating a test class with it or calling it directly are the most common uses, but any read counts.
+ReFrame checks this by inspecting the source code of the file without importing it.
+All other Python files are ignored, even if they import ReFrame, so that helper modules and test libraries can reside in the check search path without being loaded as tests.
+
+If tests are registered by code in a helper module, e.g., a test factory that calls :func:`~reframe.core.meta.make_test` and :func:`@simple_test <reframe.core.decorators.simple_test>`, the test file that uses that helper must still read :func:`@simple_test <reframe.core.decorators.simple_test>` itself to be loaded, for example:
+
+.. code-block:: python
+
+   import reframe as rfm
+   from mylib import create_tests
+
+   # Mark this file as a test file; tests are registered by `create_tests()`
+   rfm.simple_test
+
+   create_tests(...)
+
+Make also sure that the helper registers the tests in the test file's module and not in its own, by passing the test file's ``__name__`` in the ``module`` argument of :func:`~reframe.core.meta.make_test`.
+
+.. versionchanged:: 4.11.1
+   Previously, any file importing ReFrame was considered a test file.
+
 .. option:: -c, --checkpath=PATH
 
    A filesystem path where ReFrame should search for tests.
