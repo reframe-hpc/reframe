@@ -63,6 +63,53 @@ def test_distribute_testcases(sys0_exec_ctx):
         next(nodelist_iter)
 
 
+def test_distribute_testcases_node_priority(sys0_exec_ctx):
+    loader = RegressionCheckLoader([
+        'unittests/resources/checks_unlisted/distribute.py'
+    ])
+    testcases = executors.generate_testcases(loader.load_all())
+    testcases = filter(
+        filters.have_any_name(['Simple']), testcases
+    )
+    testcases = list(testcases)
+
+    node_map = {
+        'sys0:p0': ['n1', 'n2'],
+        'sys0:p1': ['n3']
+    }
+
+    node_priorities = {
+        'sys0:p0': {
+            'n1': 1,
+            'n2': 0
+        },
+        'sys0:p1': {
+            'n3': 1
+        }
+    }
+
+    new_cases = distribute_tests(
+        testcases,
+        node_map,
+        node_priorities=node_priorities
+    )
+
+    assert len(new_cases) == 6
+
+    # All cases assigned to idle nodes must come first.
+    priorities = [
+        node_priorities[tc.partition.fullname][
+            getattr(tc.check, '.nid')[0]
+        ]
+        for tc in new_cases
+    ]
+
+    assert priorities == sorted(priorities)
+    # Check that the expected number of cases is preserved.
+    assert priorities.count(0) == 2
+    assert priorities.count(1) == 4
+
+
 def test_repeat_testcases():
     loader = RegressionCheckLoader([
         'unittests/resources/checks/hellocheck.py'

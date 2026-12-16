@@ -22,6 +22,7 @@ from reframe.frontend.executors import generate_testcases
 def getallnodes(state, jobs_cli_options=None):
     rt = runtime.runtime()
     nodes = {}
+    node_priorities = {}
     for part in rt.system.partitions:
         # This job will not be submitted, it's used only to filter
         # the nodes based on the partition configuration
@@ -41,9 +42,24 @@ def getallnodes(state, jobs_cli_options=None):
         available_nodes = part.scheduler.filternodes_by_state(
             available_nodes, state
         )
+
+        node_priorities[part.fullname] = {
+            n.name: 0 if n.in_statex('IDLE') else 1
+            for n in available_nodes
+        }
+
+        # Prioritise idle nodes
+        available_nodes = sorted(
+            available_nodes,
+            key=lambda n: (
+                0 if n.in_statex('IDLE') else 1,
+                n.name
+            )
+        )
+
         nodes[part.fullname] = [n.name for n in available_nodes]
 
-    return nodes
+    return nodes, node_priorities
 
 
 class _GenKind(IntEnum):
@@ -122,7 +138,7 @@ def _generate_tests(testcases, gen_fn, kind: _GenKind):
 
 
 @time_function
-def distribute_tests(testcases, node_map):
+def distribute_tests(testcases, node_map, node_priorities=None):
     def _rfm_pin_run_nodes(obj):
         nodelist = getattr(obj, '.nid')
         if not obj.local:
@@ -163,7 +179,26 @@ def distribute_tests(testcases, node_map):
             module=cls.__module__
         ), ['.part', '.nid']
 
-    return _generate_tests(testcases, _make_dist_test, _GenKind.BY_PARTITION)
+    def _node_priority(testcase):
+        check = testcase.check
+        nodelist = getattr(check, '.nid', None)
+
+        # Fixture testcases are not distributed to individual nodes.
+        # Keep them after the distributed testcases.
+        if nodelist is None:
+            return (1, 0)
+
+        node = nodelist[0]
+        priority = node_priorities[testcase.partition.fullname][node]
+
+        return (0, priority)
+
+    generated = _generate_tests(testcases, _make_dist_test, _GenKind.BY_PARTITION)
+
+    if node_priorities is None:
+        return generated
+
+    return sorted(generated, key=_node_priority)
 
 
 @time_function

@@ -1775,8 +1775,8 @@ def main():
             testcases = testcases_all
 
         if options.distribute:
-            node_map = getallnodes(options.distribute.lower(),
-                                   parsed_job_options)
+            node_map, node_priorities = getallnodes(options.distribute.lower(),
+                                                    parsed_job_options)
 
             # Remove the job options that begin with '--nodelist' and '-w', so
             # that they do not override those set from the distribute feature.
@@ -1788,7 +1788,7 @@ def main():
                 x for x in parsed_job_options
                 if (not x.startswith('-w') and not x.startswith('--nodelist'))
             ]
-            testcases_all = distribute_tests(testcases, node_map)
+            testcases_all = distribute_tests(testcases, node_map, node_priorities)
             testcases = testcases_all
 
         @logging.time_function
