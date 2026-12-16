@@ -431,6 +431,14 @@ def RegressionTestDictType(*args, **kwargs):
     return RegressionTestDictWithProto
 
 
+@functools.cache
+def _load_ref_file(filename):
+    '''Load and cache the contents of an external reference file'''
+    loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+    with open(filename) as fp:
+        return yaml.load(fp, Loader=loader)
+
+
 class _ReferenceDict(RegressionTestDict):
     '''A specialized :class:`RegressionTestDict` for the test :attr:`reference`
     variable.
@@ -458,19 +466,19 @@ class _ReferenceDict(RegressionTestDict):
     #: code paths and are *not* dropped by :meth:`_consume_special_keys`.
     _RESERVED_KEYS = ('$index', '$ref')
 
-    def __init__(self, user_dict=None, *, test):
+    def __init__(self, user_dict=None):
         user_dict = user_dict or {}
         self.__ref_file = user_dict.pop('$ref', None)
+        self.__resolved = False
         if self.__ref_file:
             # Reset the user dictionary; it will be populated from the
-            # external reference file
+            # external reference file upon first access
             user_dict = {}
         else:
             self._consume_special_keys(user_dict)
 
-        super().__init__(user_dict, value_type=self._VALUE_TYPE, protocol='ref')
-        if self.__ref_file and test is not None:
-            self.resolve_external_references(test)
+        super().__init__(user_dict, value_type=self._VALUE_TYPE,
+                         protocol='ref')
 
     @classmethod
     def _consume_special_keys(cls, user_dict):
@@ -491,22 +499,32 @@ class _ReferenceDict(RegressionTestDict):
     def resolve_external_references(self, test):
         assert test is not None
 
-        self.__test_entry_name = type(test).__name__
-        if self.__ref_file:
-            ref_prefix = rt.runtime().get_option('general/0/reference_prefix')
-            if ref_prefix is None:
-                ref_prefix = test.prefix
+        if not self.__ref_file or self.__resolved:
+            return
 
-            user_dict = self._read_ref_file(
-                os.path.join(ref_prefix, self.__ref_file)
-            )
-            self._index = user_dict.pop('$index', None)
-            self._consume_special_keys(user_dict)
-            self.data = user_dict
-            try:
-                self.validate(self._VALUE_TYPE)
-            except TypeError as err:
-                raise ReferenceParseError(f'{self.__ref_file}: {err}') from err
+        self.__test_entry_name = type(test).__name__
+        ref_prefix = rt.runtime().get_option('general/0/reference_prefix')
+        if ref_prefix is None:
+            ref_prefix = test.prefix
+
+        user_dict = self._read_ref_file(
+            os.path.join(ref_prefix, self.__ref_file)
+        )
+        self._index = user_dict.pop('$index', None)
+        self._consume_special_keys(user_dict)
+        self.data = user_dict
+        try:
+            self.validate(self._VALUE_TYPE)
+        except TypeError as err:
+            raise ReferenceParseError(f'{self.__ref_file}: {err}') from err
+
+        self.__resolved = True
+
+    def __rfm_json_encode__(self):
+        if self.__ref_file and not self.__resolved:
+            return {'$ref': self.__ref_file}
+
+        return super().__rfm_json_encode__()
 
     def _read_ref_file(self, filename):
         def _parse_ref_entry(key_path, val):
@@ -542,9 +560,7 @@ class _ReferenceDict(RegressionTestDict):
 
             return val
 
-        with open(filename) as fp:
-            ref_entries = yaml.safe_load(fp)
-
+        ref_entries = _load_ref_file(os.path.abspath(filename))
         try:
             ref_yaml = ref_entries[self.__test_entry_name]
         except KeyError:
@@ -570,13 +586,21 @@ class _ReferenceDict(RegressionTestDict):
 
 
 class _ReferenceDictField(fields.TypedField):
+    def __get__(self, obj, objtype):
+        # External references are resolved lazily upon first access
+        value = super().__get__(obj, objtype)
+        if isinstance(value, _ReferenceDict):
+            value.resolve_external_references(obj)
+
+        return value
+
     def __set__(self, obj, value):
         value = remove_convertible(value)
         if isinstance(value, (ScopedDict, _ReferenceDict)):
             # Already converted; just set the field
             value = fields.Field.__set__(self, obj, value)
         else:
-            value = _ReferenceDict(value, test=obj)
+            value = _ReferenceDict(value)
             if not value.index and not value.is_external():
                 value = ScopedDict(value.data)
 
@@ -1427,6 +1451,14 @@ class RegressionTest(RegressionTestPlugin, jsonext.JSONSerializable):
     #: explicitly set, it defaults to the test's :attr:`prefix` directory
     #: (i.e., the directory containing the test file).
     #:
+    #: Reference files are loaded lazily, upon the first access of the
+    #: :attr:`reference` variable, which normally happens in the performance
+    #: stage, and each file is parsed only once. As a result, a missing or
+    #: invalid reference file is not reported when the test is loaded, but
+    #: it makes the test fail in the performance stage. Reference files can be
+    #: validated without running the tests using the :option:`--dry-run`
+    #: option.
+    #:
     #: A reference file can contain references for multiple tests as in the
     #: following example:
     #:
@@ -1501,6 +1533,9 @@ class RegressionTest(RegressionTestPlugin, jsonext.JSONSerializable):
     #:     .. versionchanged:: 4.11
     #:        Unknown ``$``-prefixed top-level keys are now ignored instead of
     #:        raising a validation error.
+    #:
+    #:     .. versionchanged:: 4.11.1
+    #:        External references are loaded lazily.
     reference = variable(_ReferenceDict, field=_ReferenceDictField, value={},
                          allow_implicit=True, loggable=False)
 
@@ -1934,10 +1969,6 @@ class RegressionTest(RegressionTestPlugin, jsonext.JSONSerializable):
 
         # Disabled hooks
         self._disabled_hooks = set()
-
-        # Resolve any external references from the reference dict
-        if isinstance(self.reference, _ReferenceDict):
-            self.reference.resolve_external_references(self)
 
         # Default format for loggable timestamps in the test report
         # Logging handlers will override this formatting
