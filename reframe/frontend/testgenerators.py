@@ -22,44 +22,33 @@ from reframe.frontend.executors import generate_testcases
 def getallnodes(state, jobs_cli_options=None):
     rt = runtime.runtime()
     nodes = {}
-    node_priorities = {}
+
     for part in rt.system.partitions:
         # This job will not be submitted, it's used only to filter
-        # the nodes based on the partition configuration
-        dummy_job = Job.create(part.scheduler,
-                               part.launcher_type(),
-                               name='placeholder-job',
-                               sched_access=part.access,
-                               sched_options=jobs_cli_options)
+        # the nodes based on the partition configuration.
+        dummy_job = Job.create(
+            part.scheduler,
+            part.launcher_type(),
+            name='placeholder-job',
+            sched_access=part.access,
+            sched_options=jobs_cli_options
+        )
 
         available_nodes = part.scheduler.allnodes()
-        available_nodes = part.scheduler.filternodes(dummy_job,
-                                                     available_nodes)
+        available_nodes = part.scheduler.filternodes(
+            dummy_job, available_nodes
+        )
         getlogger().debug(
-            f'Total available nodes for {part.name}: {len(available_nodes)}'
+            f'Total available nodes for {part.name}: '
+            f'{len(available_nodes)}'
         )
 
         available_nodes = part.scheduler.filternodes_by_state(
             available_nodes, state
         )
+        nodes[part.fullname] = list(available_nodes)
 
-        node_priorities[part.fullname] = {
-            n.name: 0 if n.in_statex('IDLE') else 1
-            for n in available_nodes
-        }
-
-        # Prioritise idle nodes
-        available_nodes = sorted(
-            available_nodes,
-            key=lambda n: (
-                0 if n.in_statex('IDLE') else 1,
-                n.name
-            )
-        )
-
-        nodes[part.fullname] = [n.name for n in available_nodes]
-
-    return nodes, node_priorities
+    return nodes
 
 
 class _GenKind(IntEnum):
@@ -138,7 +127,14 @@ def _generate_tests(testcases, gen_fn, kind: _GenKind):
 
 
 @time_function
-def distribute_tests(testcases, node_map, node_priorities=None):
+def distribute_tests(testcases, node_map):
+    idle_nodes = {
+        n.name
+        for nodes in node_map.values()
+        for n in nodes
+        if n.in_statex('idle')
+    }
+
     def _rfm_pin_run_nodes(obj):
         nodelist = getattr(obj, '.nid')
         if not obj.local:
@@ -160,45 +156,34 @@ def distribute_tests(testcases, node_map, node_priorities=None):
             cls.__name__, (cls,),
             {
                 'valid_systems': [partition.fullname],
-                # We add a partition parameter so as to differentiate the test
-                # in case another test has the same nodes in another partition
-                '.part': builtins.parameter([partition.fullname],
-                                            loggable=False),
+                '.part': builtins.parameter(
+                    [partition.fullname], loggable=False
+                ),
                 '.nid': builtins.parameter(
-                    [[n] for n in node_map[partition.fullname]],
+                    [[n.name] for n in node_map[partition.fullname]],
                     fmt=util.nodelist_abbrev, loggable=False
                 )
             },
             methods=[
                 builtins.run_before('run')(_rfm_pin_run_nodes),
                 builtins.run_before('compile')(_rfm_pin_build_nodes),
-                # We re-set the valid system in a hook to make sure that it
-                # will not be overwritten by a parent post-init hook
                 builtins.run_after('init')(_rfm_set_valid_systems),
             ],
             module=cls.__module__
         ), ['.part', '.nid']
 
-    def _node_priority(testcase):
-        check = testcase.check
-        nodelist = getattr(check, '.nid', None)
+    def _is_busy(case):
+        nodelist = getattr(case.check, '.nid', None)
+        return (
+            nodelist is not None and nodelist[0] not in idle_nodes
+        )
 
-        # Fixture testcases are not distributed to individual nodes.
-        # Keep them after the distributed testcases.
-        if nodelist is None:
-            return (1, 0)
+    testcases = _generate_tests(
+        testcases, _make_dist_test, _GenKind.BY_PARTITION
+    )
+    testcases.sort(key=_is_busy)
 
-        node = nodelist[0]
-        priority = node_priorities[testcase.partition.fullname][node]
-
-        return (0, priority)
-
-    generated = _generate_tests(testcases, _make_dist_test, _GenKind.BY_PARTITION)
-
-    if node_priorities is None:
-        return generated
-
-    return sorted(generated, key=_node_priority)
+    return testcases
 
 
 @time_function
