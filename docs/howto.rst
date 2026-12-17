@@ -655,6 +655,7 @@ Users can define CI-specific execution modes in their configuration in order to 
 Finally, we pass the generated CI pipeline file to the second phase as an artifact and we are done!
 If ``image`` keyword is defined in ``.gitlab-ci.yml``, the emitted pipeline will use the same image as the one defined in the parent pipeline.
 Besides, each job in the generated pipeline will output a separate junit report which can be used to create GitLab badges.
+The generated pipeline conforms to the Gitlab CI schema vendored in `reframe/schemas/gitlab-ci.json <https://github.com/reframe-hpc/reframe/blob/develop/reframe/schemas/gitlab-ci.json>`__.
 
 The following figure shows one part of an automatically generated pipeline.
 

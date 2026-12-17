@@ -5,9 +5,9 @@
 
 
 import io
+import json
 import jsonschema
 import pytest
-import requests
 import yaml
 
 import reframe.frontend.ci as ci
@@ -15,8 +15,6 @@ import reframe.frontend.dependencies as dependencies
 import reframe.frontend.executors as executors
 from reframe.core.exceptions import ReframeError
 from reframe.frontend.loader import RegressionCheckLoader
-
-import unittests.utility as test_util
 
 
 def _generate_test_cases(checks):
@@ -32,9 +30,6 @@ def hello_test():
 
 
 def test_ci_gitlab_pipeline():
-    if test_util.OFFLINE:
-        pytest.skip('offline tests requested')
-
     loader = RegressionCheckLoader([
         'unittests/resources/checks_unlisted/deps_complex.py'
     ])
@@ -43,17 +38,9 @@ def test_ci_gitlab_pipeline():
         ci.emit_pipeline(fp, cases)
         pipeline = fp.getvalue()
 
-    # Fetch the latest Gitlab CI JSON schema
-    try:
-        response = requests.get(
-            'https://gitlab.com/gitlab-org/gitlab/-/raw/master/app/assets/javascripts/editor/schema/ci.json'    # noqa: E501
-        )
-    except requests.exceptions.ConnectionError as e:
-        pytest.skip(f'could not reach URL: {e}')
-    else:
-        assert response.ok
+    with open('reframe/schemas/gitlab-ci.json') as fp:
+        schema = json.load(fp)
 
-    schema = response.json()
     jsonschema.validate(yaml.safe_load(pipeline), schema)
 
 
