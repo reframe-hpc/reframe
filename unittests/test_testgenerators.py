@@ -31,32 +31,20 @@ def test_distribute_testcases(sys0_exec_ctx):
 
     testcases = list(testcases)
     assert len(testcases) == 4
-    count = sum(map(
-        lambda x: x.partition.fullname == 'sys0:p0', testcases
-    ))
+    count = sum(map(lambda x: x.partition.fullname == 'sys0:p0', testcases))
     assert count == 2
-    count = sum(map(
-        lambda x: x.partition.fullname == 'sys0:p1', testcases
-    ))
+    count = sum(map(lambda x: x.partition.fullname == 'sys0:p1', testcases))
     assert count == 2
 
     node_map = {
-        'sys0:p0': [
-            AlwaysIdleNode('n1'),
-            AlwaysIdleNode('n2')
-        ],
+        'sys0:p0': [AlwaysIdleNode('n1'), AlwaysIdleNode('n2')],
         'sys0:p1': [AlwaysIdleNode('n3')]
     }
     new_cases = distribute_tests(testcases, node_map)
-
     assert len(new_cases) == 6
-    count = sum(map(
-        lambda x: x.partition.fullname == 'sys0:p0', new_cases
-    ))
+    count = sum(map(lambda x: x.partition.fullname == 'sys0:p0', new_cases))
     assert count == 4
-    count = sum(map(
-        lambda x: x.partition.fullname == 'sys0:p1', new_cases
-    ))
+    count = sum(map(lambda x: x.partition.fullname == 'sys0:p1', new_cases))
     assert count == 2
 
     def sys0p0_nodes():
@@ -71,15 +59,13 @@ def test_distribute_testcases(sys0_exec_ctx):
         else:
             assert nodes == ['n3']
 
+    # Make sure we have consumed all the elements from nodelist_iter
     with pytest.raises(StopIteration):
         next(nodelist_iter)
 
 
 def test_distribute_testcases_node_priority(sys0_exec_ctx):
-    class BusyNode:
-        def __init__(self, name):
-            self.name = name
-
+    class _BusyNode(AlwaysIdleNode):
         def in_statex(self, state):
             return state == 'allocated'
 
@@ -87,29 +73,12 @@ def test_distribute_testcases_node_priority(sys0_exec_ctx):
         'unittests/resources/checks_unlisted/distribute.py'
     ])
     testcases = executors.generate_testcases(loader.load_all())
-    testcases = filter(
-        filters.have_any_name(['Simple']), testcases
-    )
-    testcases = [
-        tc for tc in testcases
-        if tc.partition.fullname == 'sys0:p0'
-    ]
-
-    node_map = {
-        'sys0:p0': [
-            BusyNode('n1'),
-            AlwaysIdleNode('n2')
-        ]
-    }
-
+    testcases = filter(filters.have_any_name(['Simple']), testcases)
+    node_map = {'sys0:p0': [_BusyNode('n1'), AlwaysIdleNode('n2')],
+                'sys0:p1': [AlwaysIdleNode('n3')]}
     new_cases = distribute_tests(testcases, node_map)
-
-    nodes = [
-        getattr(tc.check, '.nid')[0]
-        for tc in new_cases
-    ]
-
-    assert nodes == ['n2', 'n2', 'n1', 'n1']
+    nodes = [getattr(tc.check, '.nid')[0] for tc in new_cases]
+    assert nodes == ['n2', 'n2', 'n3', 'n3', 'n1', 'n1']
 
 
 def test_repeat_testcases():

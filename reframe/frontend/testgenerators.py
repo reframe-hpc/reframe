@@ -22,25 +22,20 @@ from reframe.frontend.executors import generate_testcases
 def getallnodes(state, jobs_cli_options=None):
     rt = runtime.runtime()
     nodes = {}
-
     for part in rt.system.partitions:
         # This job will not be submitted, it's used only to filter
-        # the nodes based on the partition configuration.
-        dummy_job = Job.create(
-            part.scheduler,
-            part.launcher_type(),
-            name='placeholder-job',
-            sched_access=part.access,
-            sched_options=jobs_cli_options
-        )
+        # the nodes based on the partition configuration
+        dummy_job = Job.create(part.scheduler,
+                               part.launcher_type(),
+                               name='placeholder-job',
+                               sched_access=part.access,
+                               sched_options=jobs_cli_options)
 
         available_nodes = part.scheduler.allnodes()
-        available_nodes = part.scheduler.filternodes(
-            dummy_job, available_nodes
-        )
+        available_nodes = part.scheduler.filternodes(dummy_job,
+                                                     available_nodes)
         getlogger().debug(
-            f'Total available nodes for {part.name}: '
-            f'{len(available_nodes)}'
+            f'Total available nodes for {part.name}: {len(available_nodes)}'
         )
 
         available_nodes = part.scheduler.filternodes_by_state(
@@ -128,13 +123,6 @@ def _generate_tests(testcases, gen_fn, kind: _GenKind):
 
 @time_function
 def distribute_tests(testcases, node_map):
-    idle_nodes = {
-        n.name
-        for nodes in node_map.values()
-        for n in nodes
-        if n.in_statex('idle')
-    }
-
     def _rfm_pin_run_nodes(obj):
         nodelist = getattr(obj, '.nid')
         if not obj.local:
@@ -156,9 +144,10 @@ def distribute_tests(testcases, node_map):
             cls.__name__, (cls,),
             {
                 'valid_systems': [partition.fullname],
-                '.part': builtins.parameter(
-                    [partition.fullname], loggable=False
-                ),
+                # We add a partition parameter so as to differentiate the test
+                # in case another test has the same nodes in another partition
+                '.part': builtins.parameter([partition.fullname],
+                                            loggable=False),
                 '.nid': builtins.parameter(
                     [[n.name] for n in node_map[partition.fullname]],
                     fmt=util.nodelist_abbrev, loggable=False
@@ -167,10 +156,15 @@ def distribute_tests(testcases, node_map):
             methods=[
                 builtins.run_before('run')(_rfm_pin_run_nodes),
                 builtins.run_before('compile')(_rfm_pin_build_nodes),
+                # We re-set the valid system in a hook to make sure that it
+                # will not be overwritten by a parent post-init hook
                 builtins.run_after('init')(_rfm_set_valid_systems),
             ],
             module=cls.__module__
         ), ['.part', '.nid']
+
+    idle_nodes = {n.name for nodes in node_map.values()
+                  for n in nodes if n.in_statex('idle')}
 
     def _is_busy(case):
         nodelist = getattr(case.check, '.nid', None)
@@ -182,7 +176,6 @@ def distribute_tests(testcases, node_map):
         testcases, _make_dist_test, _GenKind.BY_PARTITION
     )
     testcases.sort(key=_is_busy)
-
     return testcases
 
 
