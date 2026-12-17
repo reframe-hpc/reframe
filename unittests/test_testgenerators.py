@@ -6,6 +6,7 @@
 import pytest
 
 import reframe as rfm
+from reframe.core.schedulers import AlwaysIdleNode
 import reframe.frontend.executors as executors
 import reframe.frontend.filters as filters
 import reframe.utility.sanity as sn
@@ -36,8 +37,8 @@ def test_distribute_testcases(sys0_exec_ctx):
     assert count == 2
 
     node_map = {
-        'sys0:p0': ['n1', 'n2'],
-        'sys0:p1': ['n3']
+        'sys0:p0': [AlwaysIdleNode('n1'), AlwaysIdleNode('n2')],
+        'sys0:p1': [AlwaysIdleNode('n3')]
     }
     new_cases = distribute_tests(testcases, node_map)
     assert len(new_cases) == 6
@@ -61,6 +62,23 @@ def test_distribute_testcases(sys0_exec_ctx):
     # Make sure we have consumed all the elements from nodelist_iter
     with pytest.raises(StopIteration):
         next(nodelist_iter)
+
+
+def test_distribute_testcases_node_priority(sys0_exec_ctx):
+    class _BusyNode(AlwaysIdleNode):
+        def in_statex(self, state):
+            return state == 'allocated'
+
+    loader = RegressionCheckLoader([
+        'unittests/resources/checks_unlisted/distribute.py'
+    ])
+    testcases = executors.generate_testcases(loader.load_all())
+    testcases = filter(filters.have_any_name(['Simple']), testcases)
+    node_map = {'sys0:p0': [_BusyNode('n1'), AlwaysIdleNode('n2')],
+                'sys0:p1': [AlwaysIdleNode('n3')]}
+    new_cases = distribute_tests(testcases, node_map)
+    nodes = [getattr(tc.check, '.nid')[0] for tc in new_cases]
+    assert nodes == ['n2', 'n2', 'n3', 'n3', 'n1', 'n1']
 
 
 def test_repeat_testcases():

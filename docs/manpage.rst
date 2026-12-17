@@ -686,6 +686,7 @@ Options controlling ReFrame execution
    - ``random``: Randomize the order of execution.
 
    If this option is not specified the order of execution of independent tests is implementation defined.
+   If combined with :option:`--distribute`, this option overrides its default ordering, which schedules first the tests distributed on idle nodes.
    This option can be combined with any of the listing options (:option:`-l` or :option:`-L`) to list the tests in the order.
 
    .. versionadded:: 4.0.0
@@ -1109,6 +1110,8 @@ The way the tests are generated and how they interact with the test filtering op
    The state of the nodes will be determined once, before beginning the
    execution of the tests, so it might be different at the time the tests are actually submitted.
 
+   Tests distributed on idle nodes will be scheduled for execution before those distributed on nodes in other states.
+
    .. note::
       Currently, only single-node jobs can be distributed and only local or the Slurm-based backends support this feature.
 
@@ -1136,6 +1139,10 @@ The way the tests are generated and how they interact with the test filtering op
    .. versionchanged:: 4.10
 
       Nodes in ``MAINTENANCE`` state are considered available, if this option is run on a Slurm reservation with the ``MAINT`` flag set.
+
+   .. versionchanged:: 4.11.1
+
+      Tests distributed on idle nodes are scheduled first.
 
 .. option:: -P, --parameterize=[TEST.]VAR=VAL0,VAL1,...
 
