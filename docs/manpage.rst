@@ -47,6 +47,7 @@ Test commands
    Generate a Gitlab `child pipeline <https://docs.gitlab.com/ee/ci/parent_child_pipelines.html>`__ specification in ``FILE`` that will run the selected tests.
 
    You can set up your Gitlab CI to use the generated file to run every test as a separate Gitlab job respecting test dependencies.
+   The generated pipeline is validated against the Gitlab CI schema vendored in `reframe/schemas/gitlab-ci.json <https://github.com/reframe-hpc/reframe/blob/develop/reframe/schemas/gitlab-ci.json>`__.
    For more information, have a look in :ref:`generate-ci-pipeline`.
 
    .. note::
