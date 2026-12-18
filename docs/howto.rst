@@ -655,6 +655,7 @@ Users can define CI-specific execution modes in their configuration in order to 
 Finally, we pass the generated CI pipeline file to the second phase as an artifact and we are done!
 If ``image`` keyword is defined in ``.gitlab-ci.yml``, the emitted pipeline will use the same image as the one defined in the parent pipeline.
 Besides, each job in the generated pipeline will output a separate junit report which can be used to create GitLab badges.
+The generated pipeline conforms to the Gitlab CI schema vendored in `reframe/schemas/gitlab-ci.json <https://github.com/reframe-hpc/reframe/blob/develop/reframe/schemas/gitlab-ci.json>`__.
 
 The following figure shows one part of an automatically generated pipeline.
 
@@ -843,6 +844,7 @@ In this case, we add a :attr:`num_threads` parameter to the test and add a post-
 
 Finally, we register the generated tests using the :func:`rfm.simple_test` decorator directly;
 remember that :func:`~reframe.core.meta.make_test` returns a class.
+If you move the test generation code to a helper module, make sure to read :ref:`how ReFrame identifies test files <test-discovery>`.
 
 The equivalent of our test generation for the third spec is exactly the following:
 
@@ -1181,7 +1183,7 @@ Let's try loading the ``stream_variables.py`` file:
 
 You can see all the different phases ReFrame's frontend goes through when loading a test.
 After loading the configuration, ReFrame will print out its relevant environment variables and will start examining the given files in order to find and load ReFrame tests.
-Before attempting to load a file, it will validate it and check if it looks like a ReFrame test.
+Before attempting to load a file, it will validate it and check if it is a :ref:`ReFrame test file <test-discovery>`.
 If it does, it will load that file by importing it.
 This is where any ReFrame tests are instantiated and initialized (see ``Loaded 3 test(s)``), as well as the actual test cases (combination of tests, system partitions and environments) are generated.
 Then the test cases are filtered based on the various :ref:`filtering command line options <test-filtering>` as well as the programming environments that are defined for the currently selected system.

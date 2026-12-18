@@ -41,7 +41,7 @@ def getallnodes(state, jobs_cli_options=None):
         available_nodes = part.scheduler.filternodes_by_state(
             available_nodes, state
         )
-        nodes[part.fullname] = [n.name for n in available_nodes]
+        nodes[part.fullname] = list(available_nodes)
 
     return nodes
 
@@ -149,7 +149,7 @@ def distribute_tests(testcases, node_map):
                 '.part': builtins.parameter([partition.fullname],
                                             loggable=False),
                 '.nid': builtins.parameter(
-                    [[n] for n in node_map[partition.fullname]],
+                    [[n.name] for n in node_map[partition.fullname]],
                     fmt=util.nodelist_abbrev, loggable=False
                 )
             },
@@ -163,7 +163,20 @@ def distribute_tests(testcases, node_map):
             module=cls.__module__
         ), ['.part', '.nid']
 
-    return _generate_tests(testcases, _make_dist_test, _GenKind.BY_PARTITION)
+    idle_nodes = {n.name for nodes in node_map.values()
+                  for n in nodes if n.in_statex('idle')}
+
+    def _is_busy(case):
+        nodelist = getattr(case.check, '.nid', None)
+        return (
+            nodelist is not None and nodelist[0] not in idle_nodes
+        )
+
+    testcases = _generate_tests(
+        testcases, _make_dist_test, _GenKind.BY_PARTITION
+    )
+    testcases.sort(key=_is_busy)
+    return testcases
 
 
 @time_function

@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import json
 import os
 import pytest
 import re
@@ -13,6 +14,7 @@ from pathlib import Path, PosixPath, WindowsPath
 import reframe as rfm
 import reframe.core.builtins as builtins
 import reframe.core.runtime as rt
+import reframe.utility.jsonext as jsonext
 import reframe.utility.osext as osext
 import reframe.utility.sanity as sn
 import unittests.utility as test_util
@@ -29,6 +31,7 @@ from reframe.core.exceptions import (BuildError,
                                      SkipTestError,
                                      UnexpectedSuccessError)
 from reframe.core.meta import make_test
+from reframe.core.pipeline import _load_ref_file
 from reframe.core.warnings import ReframeDeprecationWarning
 from reframe.utility import import_module_from_file
 
@@ -2072,8 +2075,32 @@ def test_reference_external_invalid_ref_entry(make_perftest, ref_file,
             }
         }
     })
+    test = make_perftest({'$ref': ref_file})
     with pytest.raises(ReferenceParseError):
-        make_perftest({'$ref': ref_file})
+        test.reference
+
+
+def test_reference_external_lazy(make_perftest, ref_file):
+    # The reference file must not be read before the reference is accessed
+    test = make_perftest({'$ref': str(ref_file)})
+    rec = json.loads(jsonext.dumps(test))
+    assert rec['reference'] == {'$ref': str(ref_file)}
+
+    ref_file.write_yaml({'MyTest': {'testsys': {'value1': [1, 0, 0, None]}}})
+    assert test.reference['testsys']['value1'] == (1, 0, 0, None)
+    rec = json.loads(jsonext.dumps(test))
+    assert rec['reference'] == {'testsys': {'value1': [1, 0, 0, None]}}
+
+
+def test_reference_external_cached(make_perftest, ref_file):
+    # A reference file shared by multiple tests must be parsed only once
+    ref_file.write_yaml({'MyTest': {'testsys': {'value1': [1, 0, 0, None]}}})
+    _load_ref_file.cache_clear()
+    for _ in range(2):
+        make_perftest({'$ref': ref_file}).reference
+
+    info = _load_ref_file.cache_info()
+    assert (info.misses, info.hits) == (1, 1)
 
 
 def test_reference_external_custom_prefix(make_perftest, make_path,

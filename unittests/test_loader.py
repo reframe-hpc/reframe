@@ -6,8 +6,10 @@
 import os
 import pytest
 import shutil
+import unittest.mock as mock
 
 import reframe as rfm
+import reframe.frontend.loader as loader_mod
 from reframe.core.exceptions import ReframeSyntaxError
 from reframe.frontend.loader import RegressionCheckLoader
 
@@ -167,3 +169,74 @@ def test_relative_import_outside_rfm_prefix(loader, tmp_path):
         str(tmp_path / 'testlib' / 'nested' / 'dummy.py')
     )
     assert len(tests) == 2
+
+
+def test_load_file_without_registered_tests(loader):
+    assert not loader._validate_source(
+        'unittests/resources/checks/pinnedcheck.py'
+    )
+
+
+@pytest.mark.parametrize('source,valid', [
+    ('import reframe as rfm\n@rfm.simple_test\nclass T: pass', True),
+    ('from reframe import simple_test\n@simple_test\nclass T: pass', True),
+    ('from reframe import simple_test as st\n@st\nclass T: pass', True),
+    ('from reframe import *\n@simple_test\nclass T: pass', True),
+    ('from reframefoo import simple_test\n@simple_test\nclass T: pass',
+     False),
+    ('import reframe as rfm\nrfm.simple_test(T)', True),
+    ('from reframe import simple_test as st\nst(T)', True),
+    ('import reframe as rfm\nclass T(rfm.RegressionTest): pass', False),
+    ('@simple_test\nclass T: pass', False),
+    ('from foo import simple_test\n@simple_test\nclass T: pass', False),
+
+    # Any read of `simple_test` counts
+    ('import reframe as rfm\nrfm.simple_test', True),
+    ('import reframe as rfm\nregister = rfm.simple_test', True),
+    ('from reframe import simple_test\nregister(simple_test)', True),
+    ('import reframe\nreframe.simple_test(T)', True),
+    ('import reframe.core.decorators as d\nd.simple_test(T)', True),
+    ('import reframe.core.decorators\n'
+     'reframe.core.decorators.simple_test(T)', True),
+    ('from reframe.core import decorators\ndecorators.simple_test(T)', True),
+    ('def f():\n    import reframe as rfm\n    rfm.simple_test', True),
+
+    # `simple_test` must come from ReFrame and must be read
+    ('foo.simple_test(T)', False),
+    ('import foo\nfoo.simple_test(T)', False),
+    ('import reframe as rfm\nfoo.simple_test(T)', False),
+    ('from . import reframe\nreframe.simple_test(T)', False),
+    ('import reframe as rfm\nrfm.simple_test = None', False),
+    ('from reframe import simple_test\nsimple_test = 1', False),
+    ('from reframe import simple_test\n__all__ = ["simple_test"]', False),
+])
+def test_validate_source(loader, tmp_path, source, valid):
+    test_file = tmp_path / 'test.py'
+    test_file.write_text(source)
+    assert loader._validate_source(str(test_file)) == valid
+
+
+@pytest.fixture
+def logger(monkeypatch):
+    logger = mock.MagicMock()
+    monkeypatch.setattr(loader_mod, 'getlogger', lambda: logger)
+    return logger
+
+
+@pytest.mark.parametrize('recurse,warn', [(False, True), (True, False)])
+def test_load_explicit_file_without_tests(logger, recurse, warn):
+    loader = RegressionCheckLoader(
+        ['unittests/resources/checks/pinnedcheck.py'], recurse=recurse
+    )
+    assert loader.load_all() == []
+    assert logger.warning.called == warn
+
+
+def test_load_dir_without_warnings(logger):
+    loader = RegressionCheckLoader(['unittests/resources/checks'])
+    loader.load_all()
+
+    # Other files in this directory warn for unrelated reasons, so we
+    # explicitly check for the warning message
+    assert not any('not a test file' in str(c)
+                   for c in logger.warning.call_args_list)

@@ -47,6 +47,7 @@ Test commands
    Generate a Gitlab `child pipeline <https://docs.gitlab.com/ee/ci/parent_child_pipelines.html>`__ specification in ``FILE`` that will run the selected tests.
 
    You can set up your Gitlab CI to use the generated file to run every test as a separate Gitlab job respecting test dependencies.
+   The generated pipeline is validated against the Gitlab CI schema vendored in `reframe/schemas/gitlab-ci.json <https://github.com/reframe-hpc/reframe/blob/develop/reframe/schemas/gitlab-ci.json>`__.
    For more information, have a look in :ref:`generate-ci-pipeline`.
 
    .. note::
@@ -286,6 +287,29 @@ This is the very first phase of the frontend.
 ReFrame will search for tests in its *check search path* and will load them.
 When ReFrame loads a test, it actually *instantiates* it, meaning that it will call its :func:`__init__` method unconditionally whether this test is meant to run on the selected system or not.
 This is something that test developers should bear in mind.
+
+ReFrame loads only Python files that it considers *test files*.
+A test file is one that reads the :func:`@simple_test <reframe.core.decorators.simple_test>` decorator, either through a ReFrame module, e.g., ``rfm.simple_test``, or as a name imported from one, e.g., ``from reframe import simple_test``.
+Decorating a test class with it or calling it directly are the most common uses, but any read counts.
+ReFrame checks this by inspecting the source code of the file without importing it.
+All other Python files are ignored, even if they import ReFrame, so that helper modules and test libraries can reside in the check search path without being loaded as tests.
+
+If tests are registered by code in a helper module, e.g., a test factory that calls :func:`~reframe.core.meta.make_test` and :func:`@simple_test <reframe.core.decorators.simple_test>`, the test file that uses that helper must still read :func:`@simple_test <reframe.core.decorators.simple_test>` itself to be loaded, for example:
+
+.. code-block:: python
+
+   import reframe as rfm
+   from mylib import create_tests
+
+   # Mark this file as a test file; tests are registered by `create_tests()`
+   rfm.simple_test
+
+   create_tests(...)
+
+Make also sure that the helper registers the tests in the test file's module and not in its own, by passing the test file's ``__name__`` in the ``module`` argument of :func:`~reframe.core.meta.make_test`.
+
+.. versionchanged:: 4.11.1
+   Previously, any file importing ReFrame was considered a test file.
 
 .. option:: -c, --checkpath=PATH
 
@@ -663,6 +687,7 @@ Options controlling ReFrame execution
    - ``random``: Randomize the order of execution.
 
    If this option is not specified the order of execution of independent tests is implementation defined.
+   If combined with :option:`--distribute`, this option overrides its default ordering, which schedules first the tests distributed on idle nodes.
    This option can be combined with any of the listing options (:option:`-l` or :option:`-L`) to list the tests in the order.
 
    .. versionadded:: 4.0.0
@@ -1086,6 +1111,8 @@ The way the tests are generated and how they interact with the test filtering op
    The state of the nodes will be determined once, before beginning the
    execution of the tests, so it might be different at the time the tests are actually submitted.
 
+   Tests distributed on idle nodes will be scheduled for execution before those distributed on nodes in other states.
+
    .. note::
       Currently, only single-node jobs can be distributed and only local or the Slurm-based backends support this feature.
 
@@ -1113,6 +1140,10 @@ The way the tests are generated and how they interact with the test filtering op
    .. versionchanged:: 4.10
 
       Nodes in ``MAINTENANCE`` state are considered available, if this option is run on a Slurm reservation with the ``MAINT`` flag set.
+
+   .. versionchanged:: 4.11.1
+
+      Tests distributed on idle nodes are scheduled first.
 
 .. option:: -P, --parameterize=[TEST.]VAR=VAL0,VAL1,...
 

@@ -196,6 +196,9 @@ def simple_test(cls):
     :class:`reframe.core.pipeline.RegressionTest`. This decorator is also
     available directly under the :mod:`reframe` module.
 
+    ReFrame loads only the files that read this decorator; see
+    :ref:`test-discovery` for more details.
+
     .. versionadded:: 2.13
     '''
     if _validate_test(cls):
