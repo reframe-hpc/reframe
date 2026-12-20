@@ -47,7 +47,11 @@ JOB_STATES = {
     'T': 'MOVED',
     'W': 'WAITING',
     'S': 'SUSPENDED',
+    'B': 'RUNNING',
     'C': 'COMPLETED',
+    'M': 'MOVED',
+    'U': 'SUSPENDED',
+    'X': 'COMPLETED',
     "F": "COMPLETED",
 }
 
@@ -297,7 +301,7 @@ class PbsJobScheduler(sched.JobScheduler):
 
             if job.state == 'COMPLETED':
                 exitcode_match = re.search(
-                    r'^\s*exit_status = (?P<code>\d+)',
+                    r'^\s*exit_status = (?P<code>-?\d+)',
                     info, re.MULTILINE,
                 )
                 if exitcode_match:

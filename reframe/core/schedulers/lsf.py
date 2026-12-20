@@ -57,7 +57,7 @@ class LsfJobScheduler(PbsJobScheduler):
         # add job time limit in minutes
         if job.time_limit is not None:
             preamble.append(
-                f'{self._prefix} -W {int(job.time_limit // 60)}'
+                f'{self._prefix} -W {max(1, int(job.time_limit // 60))}'
             )
 
         if not self._sched_access_in_submit:
@@ -139,6 +139,11 @@ class LsfJobScheduler(PbsJobScheduler):
             elif job_status[job.jobid] in ['PSUSP', 'SSUSP', 'USUSP']:
                 # job suspended
                 job._state = 'SUSPENDED'
+            elif job_status[job.jobid] in ['PROV', 'WAIT']:
+                job._state = 'PENDING'
+            elif job_status[job.jobid] == 'UNKWN':
+                # LSF has lost contact with the host; the job may still run
+                job._state = 'UNKNOWN'
             else:
                 # job status unknown
                 self.log(f'Job {job_status[job.jobid]} not known, '

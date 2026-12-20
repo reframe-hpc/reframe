@@ -169,7 +169,8 @@ class OarJobScheduler(PbsJobScheduler):
 
             info = jobinfo[job.jobid]
             state_match = re.search(
-                r'^\s*state = (?P<state>[A-Z]\S+)', info, re.MULTILINE
+                r'^\s*state = (?P<state>[A-Za-z]\S+)', info,
+                re.MULTILINE
             )
             if not state_match:
                 self.log(f'Job state not found (job info follows):\n{info}')
