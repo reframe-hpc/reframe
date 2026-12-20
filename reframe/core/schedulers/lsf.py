@@ -45,7 +45,7 @@ class LsfJobScheduler(PbsJobScheduler):
         ]
 
         if job.num_tasks is not None and job.num_tasks_per_node is not None:
-            num_nodes = job.num_tasks // job.num_tasks_per_node
+            num_nodes = -(-job.num_tasks // job.num_tasks_per_node)
             preamble.append(self._format_option(num_nodes, '-nnodes {0}'))
         else:
             preamble.append(self._format_option(job.num_tasks, '-n {0}'))
