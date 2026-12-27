@@ -1344,10 +1344,14 @@ def main():
     if not restrict_logging():
         printer.adjust_verbosity(calc_verbosity(site_config, options.quiet))
 
+    # Check the raw configuration, since the default of `timestamp_dirs` is
+    # not empty
+    general = site_config.get('general/0') or {}
+    use_timestamps = (options.timestamp is not None or
+                      bool(general.get('timestamp_dirs')))
     try:
         printer.debug('Initializing runtime')
-        runtime.init_runtime(site_config,
-                             use_timestamps=options.timestamp is not None)
+        runtime.init_runtime(site_config, use_timestamps=use_timestamps)
     except errors.ConfigError as e:
         printer.error(f'failed to initialize runtime: {e}')
         printer.info(logfiles_message())

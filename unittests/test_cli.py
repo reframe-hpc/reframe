@@ -678,6 +678,22 @@ def test_timestamp_option_default(run_reframe):
     assert len(matches) == 2
 
 
+def test_timestamp_dirs_config(run_reframe, tmp_path):
+    timefmt = time.strftime('xxx_%F')
+    config_file = tmp_path / 'timestamp_config.py'
+    config_file.write_text(
+        "site_configuration = {'general': [{'timestamp_dirs': 'xxx_%F'}]}"
+    )
+    returncode, stdout, _ = run_reframe(
+        checkpath=['unittests/resources/checks'],
+        action='list',
+        more_options=['-R'],
+        config_file=str(config_file)
+    )
+    assert returncode == 0
+    assert timefmt in stdout
+
+
 def test_list_empty_prgenvs_check_and_options(run_reframe):
     returncode, stdout, _ = run_reframe(
         checkpath=['unittests/resources/checks/frontend_checks.py'],
