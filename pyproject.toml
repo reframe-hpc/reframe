@@ -71,7 +71,7 @@ dev = [
 ]
 docs = [
     "Sphinx ~= 8.1; python_version == '3.10'",
-    "Sphinx ~= 8.2; python_version >= '3.11'",
+    "Sphinx >= 8.2,< 9.0; python_version >= '3.11'",
     "sphinx-rtd-theme ~=3.1"
 ]
 
